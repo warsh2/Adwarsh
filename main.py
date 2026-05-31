@@ -114,3 +114,17 @@ def handle_buttons(call):
 if __name__ == "__main__":
     threading.Thread(target=run_flask, daemon=True).start()
     bot.infinity_polling()
+from flask import Flask
+import threading
+
+app = Flask('')
+
+@app.route('/')
+def home():
+    return "Bot is alive!"
+
+def run():
+    app.run(host='0.0.0.0', port=10000)
+
+# This runs the web responder in the background so Render stays happy
+threading.Thread(target=run).start()
