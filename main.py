@@ -114,6 +114,7 @@ def handle_buttons(call):
 if __name__ == "__main__":
     threading.Thread(target=run_flask, daemon=True).start()
     bot.infinity_polling()
+    
 from flask import Flask
 import threading
 
