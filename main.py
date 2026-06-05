@@ -15,23 +15,22 @@ def run_flask():
     app.run(host='0.0.0.0', port=port)
 
 # --- إعداد قاعدة البيانات MongoDB ---
-# ضع رابط المونجو هنا أو في Environment Variables
 MONGO_URI = os.environ.get("MONGO_URI", "رابط_مونجو_هنا")
 client = MongoClient(MONGO_URI)
 db = client['book_club_db']
 collection = db['attendance']
 
-def load_data():
-    # البحث عن الوثيقة التي تحتوي على البيانات
-    doc = collection.find_one({"_id": "current_list"})
+# نمرر معرف المجموعة (chat_id) لجلب بيانات هذه المجموعة فقط
+def load_data(chat_id):
+    doc = collection.find_one({"_id": str(chat_id)})
     if doc:
         return {"readers": doc.get("readers", []), "listeners": doc.get("listeners", [])}
     return {"readers": [], "listeners": []}
 
-def save_data(new_data):
-    # تحديث البيانات في السحابة
+# نمرر معرف المجموعة وحفظ البيانات بناءً عليه
+def save_data(chat_id, new_data):
     collection.update_one(
-        {"_id": "current_list"},
+        {"_id": str(chat_id)},
         {"$set": {"readers": new_data["readers"], "listeners": new_data["listeners"]}},
         upsert=True
     )
@@ -39,9 +38,6 @@ def save_data(new_data):
 # --- إعداد البوت ---
 API_TOKEN = os.environ.get("BOT_TOKEN", "توكن_البوت_هنا")
 bot = telebot.TeleBot(API_TOKEN)
-
-# تحميل البيانات عند التشغيل
-current_data = load_data()
 
 def build_menu():
     markup = types.InlineKeyboardMarkup(row_width=1)
@@ -66,20 +62,48 @@ def render_list_text(data):
     text += "\n\n_تم التحديث الآن من السحابة ☁️_"
     return text
 
+# --- مراقبة إضافة البوت أو طرده من المجموعات ---
+@bot.my_chat_member_handler()
+def status_update(update):
+    chat_id = update.chat.id
+    chat_title = update.chat.title
+    status = update.new_chat_member.status
+
+    # إذا تم إضافة البوت إلى مجموعة جديدة كعضو أو مسؤول
+    if status in ['member', 'administrator']:
+        print(f"➕ تم إضافة البوت لمجموعة: {chat_title} (ID: {chat_id})")
+        # نتحقق إذا كانت المجموعة لها مستند مسبقاً، إذا لا ننشئ لها قائمة فارغة
+        if not collection.find_one({"_id": str(chat_id)}):
+            save_data(chat_id, {"readers": [], "listeners": []})
+            
+    # إذا تم طرد البوت أو غادر المجموعة
+    elif status in ['left', 'kicked']:
+        print(f"❌ تم إزالة البوت من مجموعة: {chat_title} (ID: {chat_id})")
+        # اختياري: يمكنك حذف بيانات المجموعة إذا تم طرده لتوفير مساحة
+        # collection.delete_one({"_id": str(chat_id)})
+
 @bot.message_handler(commands=['start', 'list'])
 def send_welcome(message):
-    data = load_data()
-    bot.send_message(message.chat.id, render_list_text(data), reply_markup=build_menu(), parse_mode='Markdown')
+    chat_id = message.chat.id  # جلب معرف المجموعة الحالية
+    
+    # [مهم للمجموعات القديمة]: التحقق التلقائي إذا كانت المجموعة غير مسجلة بالداتابيز مسبقاً
+    if not collection.find_one({"_id": str(chat_id)}):
+        print(f"🔍 تم رصد مجموعة قديمة نشطة: {message.chat.title} (ID: {chat_id})")
+        save_data(chat_id, {"readers": [], "listeners": []})
+
+    data = load_data(chat_id)
+    bot.send_message(chat_id, render_list_text(data), reply_markup=build_menu(), parse_mode='Markdown')
 
 @bot.callback_query_handler(func=lambda call: True)
 def handle_buttons(call):
+    chat_id = call.message.chat.id  # جلب معرف المجموعة من الزر المضغوط
     user_id = call.from_user.id
     user_name = call.from_user.first_name
-    data = load_data()
+    data = load_data(chat_id)
     action_taken = False
 
     if call.data == "reset_all":
-        user_status = bot.get_chat_member(call.message.chat.id, user_id).status
+        user_status = bot.get_chat_member(chat_id, user_id).status
         if user_status in ['administrator', 'creator']:
             data = {"readers": [], "listeners": []}
             action_taken = True
@@ -106,26 +130,11 @@ def handle_buttons(call):
         action_taken = True
 
     if action_taken:
-        save_data(data)
+        save_data(chat_id, data)
         try:
-            bot.edit_message_text(render_list_text(data), call.message.chat.id, call.message.id, reply_markup=build_menu(), parse_mode='Markdown')
+            bot.edit_message_text(render_list_text(data), chat_id, call.message.id, reply_markup=build_menu(), parse_mode='Markdown')
         except: pass
 
 if __name__ == "__main__":
     threading.Thread(target=run_flask, daemon=True).start()
     bot.infinity_polling()
-    
-from flask import Flask
-import threading
-
-app = Flask('')
-
-@app.route('/')
-def home():
-    return "Bot is alive!"
-
-def run():
-    app.run(host='0.0.0.0', port=10000)
-
-# This runs the web responder in the background so Render stays happy
-threading.Thread(target=run).start()
