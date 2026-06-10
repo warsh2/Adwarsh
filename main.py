@@ -4,6 +4,8 @@ import os
 import threading
 from flask import Flask
 from pymongo import MongoClient
+from datetime import datetime
+from hijri_converter import convert
 
 # --- إعداد Flask للبقاء متيقظاً ---
 app = Flask(__name__)
@@ -26,12 +28,13 @@ db = client['book_club_db']
 collection = db['attendance']
 
 
+# --- دوال قاعدة البيانات ---
 def load_data(chat_id):
     """Load readers and listeners for a specific group."""
     doc = collection.find_one({"_id": str(chat_id)})
     if doc:
         return {
-            "readers": doc.get("readers", []),      # [{"id": "123", "name": "أحمد"}, ...]
+            "readers": doc.get("readers", []),      # [{"id": "123", "name": "أحمد", "done": False}, ...]
             "listeners": doc.get("listeners", [])   # [{"id": "456", "name": "سارة"}, ...]
         }
     return {"readers": [], "listeners": []}
@@ -59,40 +62,78 @@ def remove_user_from_list(user_list, user_id):
     return [u for u in user_list if u["id"] != str(user_id)]
 
 
+# --- دوال التاريخ ---
+HIJRI_MONTHS = [
+    "محرم", "صفر", "ربيع الأول", "ربيع الآخر",
+    "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان",
+    "رمضان", "شوال", "ذو القعدة", "ذو الحجة"
+]
+
+GREGORIAN_MONTHS = [
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+]
+
+WEEKDAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+
+def get_date_header():
+    today = datetime.now()
+    hijri = convert.Gregorian(today.year, today.month, today.day).to_hijri()
+
+    weekday = WEEKDAYS[today.weekday()]
+    g_month = GREGORIAN_MONTHS[today.month - 1]
+    h_month = HIJRI_MONTHS[hijri.month - 1]
+
+    gregorian_str = f"{weekday} {today.day} {g_month} {today.year}"
+    hijri_str     = f"{hijri.day} {h_month} {hijri.year}"
+
+    return f"📅 {gregorian_str}\n🌙 {hijri_str}"
+
+
 # --- إعداد البوت ---
 bot = telebot.TeleBot(BOT_TOKEN)
 
 
 def build_menu():
-    markup = types.InlineKeyboardMarkup(row_width=1)
-    btn_read    = types.InlineKeyboardButton("📖 دوري في القراءة",               callback_data="join_readers")
-    btn_listen  = types.InlineKeyboardButton("🎧 أنا مستمع فقط",                callback_data="join_listeners")
-    btn_remove  = types.InlineKeyboardButton("❌ إزالة اسمي",                    callback_data="remove_me")
-    btn_reset   = types.InlineKeyboardButton("🔄 إعادة ضبط القائمة (للمسؤولين)", callback_data="reset_all")
-    markup.add(btn_read, btn_listen, btn_remove, btn_reset)
+    markup = types.InlineKeyboardMarkup(row_width=2)
+    btn_read    = types.InlineKeyboardButton("📖 دوري في القراءة",  callback_data="join_readers")
+    btn_listen  = types.InlineKeyboardButton("🎧 أنا مستمع فقط",   callback_data="join_listeners")
+    btn_done    = types.InlineKeyboardButton("✅ قرأت",              callback_data="mark_done")
+    btn_remove  = types.InlineKeyboardButton("❌ إزالة اسمي",       callback_data="remove_me")
+    btn_reset   = types.InlineKeyboardButton("🔄 إعادة ضبط (للمسؤولين)", callback_data="reset_all")
+    markup.add(btn_read, btn_listen)
+    markup.add(btn_done, btn_remove)
+    markup.add(btn_reset)
     return markup
 
 
 def render_list_text(data):
-    text = "📝 **قائمة الأدوار**\n\n"
+    text = f"{get_date_header()}\n"
+    text += "―――――――――――――――\n"
+    text += "📝 **قائمة الأدوار**\n\n"
+
     text += "📖 **ترتيب القراءة:**\n"
     if not data["readers"]:
         text += "_لا يوجد أحد في القائمة حالياً_\n"
     else:
         for i, user in enumerate(data["readers"], 1):
-            text += f"{i}. {user['name']}\n"
+            done_mark = "✅ " if user.get("done") else ""
+            text += f"{i}. {done_mark}{user['name']}\n"
+        done_count = sum(1 for u in data["readers"] if u.get("done"))
+        text += f"_العدد: {len(data['readers'])} | قرأ: {done_count}_\n"
 
     text += "\n🎧 **المستمعون:**\n"
     if data["listeners"]:
         text += "، ".join(u["name"] for u in data["listeners"])
+        text += f"\n_العدد: {len(data['listeners'])}_"
     else:
         text += "_لا يوجد_"
 
-    text += "\n\n_تم التحديث الآن من السحابة ☁️_"
+    text += "\n\n_تم التحديث ☁️_"
     return text
 
 
-# --- مراقبة إضافة البوت أو طرده من المجموعات ---
+# --- مراقبة إضافة البوت أو طرده ---
 @bot.my_chat_member_handler()
 def status_update(update):
     chat_id = update.chat.id
@@ -106,29 +147,82 @@ def status_update(update):
 
     elif status in ['left', 'kicked']:
         print(f"❌ تم إزالة البوت من مجموعة: {chat_title} (ID: {chat_id})")
-        # اختياري: حذف بيانات المجموعة عند الطرد
-        # collection.delete_one({"_id": str(chat_id)})
 
 
+# --- أوامر البوت ---
 @bot.message_handler(commands=['start', 'list'])
 def send_welcome(message):
     chat_id = message.chat.id
-
-    # تسجيل المجموعات القديمة تلقائياً
     if not collection.find_one({"_id": str(chat_id)}):
-        print(f"🔍 تم رصد مجموعة قديمة نشطة: {message.chat.title} (ID: {chat_id})")
+        print(f"🔍 تم رصد مجموعة قديمة: {message.chat.title} (ID: {chat_id})")
         save_data(chat_id, {"readers": [], "listeners": []})
 
     data = load_data(chat_id)
     bot.send_message(chat_id, render_list_text(data), reply_markup=build_menu(), parse_mode='Markdown')
 
 
+@bot.message_handler(commands=['help'])
+def send_help(message):
+    help_text = (
+        "📚 **مرحباً بك في بوت قائمة القراءة!**\n\n"
+        "هذا البوت يساعد على تنظيم أدوار القراءة الجماعية.\n\n"
+        "🔘 **الأزرار:**\n"
+        "• 📖 *دوري في القراءة* — سجّل اسمك في قائمة القراء\n"
+        "• 🎧 *أنا مستمع فقط* — سجّل نفسك كمستمع\n"
+        "• ✅ *قرأت* — ضع علامة أنك أنهيت دورك في القراءة\n"
+        "• ❌ *إزالة اسمي* — احذف اسمك من القائمة\n\n"
+        "📋 **الأوامر:**\n"
+        "• /list — عرض القائمة الحالية\n"
+        "• /help — عرض هذه الرسالة\n\n"
+        "📢 **للمسؤولين فقط:**\n"
+        "• 🔄 زر إعادة الضبط — يمسح القائمة كاملاً\n"
+        "• /announce `رسالتك` — إرسال إشعار لجميع المسجلين"
+    )
+    bot.send_message(message.chat.id, help_text, parse_mode='Markdown')
+
+
+@bot.message_handler(commands=['announce'])
+def announce(message):
+    chat_id   = message.chat.id
+    user_id   = message.from_user.id
+    user_status = bot.get_chat_member(chat_id, user_id).status
+
+    if user_status not in ['administrator', 'creator']:
+        bot.reply_to(message, "❌ هذا الأمر للمسؤولين فقط!")
+        return
+
+    # نستخرج النص بعد /announce
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        bot.reply_to(message, "⚠️ يرجى كتابة الرسالة بعد الأمر.\nمثال: /announce سنبدأ الجلسة بعد 10 دقائق")
+        return
+
+    announcement = parts[1].strip()
+    data = load_data(chat_id)
+
+    all_users = data["readers"] + data["listeners"]
+    if not all_users:
+        bot.reply_to(message, "ℹ️ لا يوجد أحد مسجل في القائمة حالياً.")
+        return
+
+    # نبني قائمة المنشن
+    mentions = " ".join(f"[{u['name']}](tg://user?id={u['id']})" for u in all_users
+                        if not u["id"].startswith("legacy_"))
+
+    final_msg = f"📢 **إشعار من المسؤول:**\n\n{announcement}"
+    if mentions:
+        final_msg += f"\n\n👥 {mentions}"
+
+    bot.send_message(chat_id, final_msg, parse_mode='Markdown')
+
+
+# --- معالج الأزرار ---
 @bot.callback_query_handler(func=lambda call: True)
 def handle_buttons(call):
     chat_id   = call.message.chat.id
     user_id   = call.from_user.id
     user_name = call.from_user.first_name
-    user_obj  = {"id": str(user_id), "name": user_name}
+    user_obj  = {"id": str(user_id), "name": user_name, "done": False}
 
     data = load_data(chat_id)
     action_taken = False
@@ -145,23 +239,31 @@ def handle_buttons(call):
 
     elif call.data == "join_readers":
         if find_user_in_list(data["readers"], user_id):
-            # المستخدم مسجل بالفعل كقارئ
             bot.answer_callback_query(call.id, "📖 أنت مسجل بالفعل في قائمة القراءة!")
             return
-        # نقله من المستمعين إن كان موجوداً
         data["listeners"] = remove_user_from_list(data["listeners"], user_id)
         data["readers"].append(user_obj)
         action_taken = True
 
     elif call.data == "join_listeners":
         if find_user_in_list(data["listeners"], user_id):
-            # المستخدم مسجل بالفعل كمستمع
             bot.answer_callback_query(call.id, "🎧 أنت مسجل بالفعل كمستمع!")
             return
-        # نقله من القراء إن كان موجوداً
         data["readers"] = remove_user_from_list(data["readers"], user_id)
         data["listeners"].append(user_obj)
         action_taken = True
+
+    elif call.data == "mark_done":
+        user = find_user_in_list(data["readers"], user_id)
+        if not user:
+            bot.answer_callback_query(call.id, "⚠️ أنت لست في قائمة القراءة!", show_alert=True)
+            return
+        if user.get("done"):
+            bot.answer_callback_query(call.id, "✅ لقد سجّلت قراءتك بالفعل!")
+            return
+        user["done"] = True
+        action_taken = True
+        bot.answer_callback_query(call.id, "✅ تم تسجيل قراءتك، بارك الله فيك!")
 
     elif call.data == "remove_me":
         in_readers   = find_user_in_list(data["readers"], user_id)
