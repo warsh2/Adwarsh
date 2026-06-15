@@ -214,9 +214,6 @@ def send_help(message):
     )
     bot.send_message(message.chat.id, help_text, parse_mode='Markdown')
 
-@bot.message_handler(commands=['myid'])
-def get_my_id(message):
-    bot.reply_to(message, f"Your ID is: `{message.from_user.id}`", parse_mode='Markdown')
 
 @bot.message_handler(commands=['announce'])
 def announce(message):
@@ -260,28 +257,38 @@ def send_stats(message):
         bot.reply_to(message, "❌ هذا الأمر لصاحب البوت فقط!")
         return
 
-    all_docs = list(collection.find().sort("last_active", -1))  # ترتيب من الأحدث للأقدم
+    try:
+        all_docs = list(collection.find())
 
-    if not all_docs:
-        bot.reply_to(message, "ℹ️ لا توجد مجموعات مسجلة بعد.")
-        return
+        if not all_docs:
+            bot.reply_to(message, "ℹ️ لا توجد مجموعات مسجلة بعد.")
+            return
 
-    text = f"📊 **إحصائيات البوت**\n"
-    text += f"المجموعات المسجلة: {len(all_docs)}\n"
-    text += "―――――――――――――――\n\n"
+        all_docs.sort(
+            key=lambda d: d.get("last_active") or datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True
+        )
 
-    for i, doc in enumerate(all_docs, 1):
-        title       = doc.get("title") or f"ID: {doc['_id']}"
-        readers     = len(doc.get("readers", []))
-        listeners   = len(doc.get("listeners", []))
-        last_active = doc.get("last_active")
-        last_str    = format_last_active(last_active)
+        text = "📊 **إحصائيات البوت**\n"
+        text += f"المجموعات المسجلة: {len(all_docs)}\n"
+        text += "―――――――――――――――\n\n"
 
-        text += f"{i}. **{title}**\n"
-        text += f"   📖 {readers} قارئ | 🎧 {listeners} مستمع\n"
-        text += f"   🕐 {last_str}\n\n"
+        for i, doc in enumerate(all_docs, 1):
+            title       = doc.get("title") or f"ID: {doc['_id']}"
+            readers     = len(doc.get("readers", []))
+            listeners   = len(doc.get("listeners", []))
+            last_active = doc.get("last_active")
+            last_str    = format_last_active(last_active)
 
-    bot.send_message(message.chat.id, text, parse_mode='Markdown')
+            text += f"{i}. **{title}**\n"
+            text += f"   📖 {readers} قارئ | 🎧 {listeners} مستمع\n"
+            text += f"   🕐 {last_str}\n\n"
+
+        bot.send_message(message.chat.id, text, parse_mode='Markdown')
+
+    except Exception as e:
+        print(f"⚠️ خطأ في /stats: {e}")
+        bot.reply_to(message, f"⚠️ حدث خطأ: {e}")
 
 
 # --- معالج الأزرار ---
