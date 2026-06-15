@@ -214,6 +214,9 @@ def send_help(message):
     )
     bot.send_message(message.chat.id, help_text, parse_mode='Markdown')
 
+@bot.message_handler(commands=['myid'])
+def get_my_id(message):
+    bot.reply_to(message, f"Your ID is: `{message.from_user.id}`", parse_mode='Markdown')
 
 @bot.message_handler(commands=['announce'])
 def announce(message):
