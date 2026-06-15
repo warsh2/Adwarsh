@@ -274,7 +274,8 @@ def send_stats(message):
         text += "―――――――――――――――\n\n"
 
         for i, doc in enumerate(all_docs, 1):
-            title       = doc.get("title") or f"ID: {doc['_id']}"
+            raw_title   = doc.get("title") or f"ID: {doc['_id']}"
+            title       = raw_title.replace('_', '\_').replace('*', '\*').replace('[', '\[').replace('`', '\`')
             readers     = len(doc.get("readers", []))
             listeners   = len(doc.get("listeners", []))
             last_active = doc.get("last_active")
