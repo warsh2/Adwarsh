@@ -225,14 +225,8 @@ def announce(message):
         bot.reply_to(message, "❌ هذا الأمر للمسؤولين فقط!")
         return
 
-    parts = message.text.split(maxsplit=1)
-    if len(parts) < 2 or not parts[1].strip():
-        bot.reply_to(message, "⚠️ يرجى كتابة الرسالة بعد الأمر.\nمثال: /announce سنبدأ الجلسة بعد 10 دقائق")
-        return
-
-    announcement = parts[1].strip()
-    data         = load_data(chat_id)
-    all_users    = data["readers"] + data["listeners"]
+    data      = load_data(chat_id)
+    all_users = data["readers"] + data["listeners"]
 
     if not all_users:
         bot.reply_to(message, "ℹ️ لا يوجد أحد مسجل في القائمة حالياً.")
@@ -243,11 +237,38 @@ def announce(message):
         for u in all_users if not u["id"].startswith("legacy_")
     )
 
-    final_msg = f"📢 **إشعار من المسؤول:**\n\n{announcement}"
-    if mentions:
-        final_msg += f"\n\n👥 {mentions}"
+    if not mentions:
+        bot.reply_to(message, "ℹ️ لا يوجد أحد يمكن تاغه حالياً.")
+        return
 
-    bot.send_message(chat_id, final_msg, parse_mode='Markdown')
+    bot.send_message(chat_id, f"👥 {mentions}", parse_mode='Markdown')
+
+
+@bot.message_handler(commands=['broadcast'])
+def broadcast(message):
+    if message.from_user.id != BOT_OWNER_ID:
+        bot.reply_to(message, "❌ هذا الأمر لصاحب البوت فقط!")
+        return
+
+    parts = message.text.split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip():
+        bot.reply_to(message, "⚠️ يرجى كتابة الرسالة بعد الأمر.\nمثال: /broadcast تم تحديث البوت!")
+        return
+
+    text      = parts[1].strip()
+    all_docs  = list(collection.find())
+    success   = 0
+    failed    = 0
+
+    for doc in all_docs:
+        try:
+            bot.send_message(int(doc["_id"]), f"📣 {text}")
+            success += 1
+            threading.Event().wait(0.05)  # تأخير بسيط لتجنب حظر تيليغرام
+        except Exception:
+            failed += 1
+
+    bot.reply_to(message, f"✅ تم الإرسال!\n\n📨 نجح: {success}\n❌ فشل: {failed}")
 
 
 @bot.message_handler(commands=['stats'])
